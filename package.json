@@ -1,8 +1,8 @@
 {
-  "name": "vibrant-capture",
+  "name": "stereoscope-control",
   "private": true,
   "version": "1.0.0",
-  "description": "High-speed camera capture and analysis tool",
+  "description": "Capture, calibrate and measure a stereo microscope field of view",
   "author": "Vibrant",
   "type": "module",
   "main": "main.cjs",
@@ -12,15 +12,18 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
+    "verify:measurement": "tsx scripts/verify-measurement.ts",
+    "verify:camera": "tsx scripts/verify-camera-bridge.ts",
     "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && cross-env NODE_ENV=development electron .\"",
     "electron:build": "npm run build && electron-builder"
   },
   "build": {
-    "appId": "com.vibrant.capture",
-    "productName": "VibrantCapture",
+    "appId": "com.stereoscope.control",
+    "productName": "StereoScopeControl",
     "files": [
       "dist/**/*",
-      "main.cjs"
+      "main.cjs",
+      "server/winCameraHost.cs"
     ],
     "directories": {
       "output": "release"

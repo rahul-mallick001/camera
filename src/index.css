@@ -17,19 +17,70 @@
   }
 }
 
-/* ROI Sidebar Section Styling */
-div#root:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) {
+/* Accent for the ROI panel in the sidebar.
+   An explicit class, so the highlight no longer depends on how many sibling
+   sections happen to precede it in the DOM. */
+.roi-section {
   background: linear-gradient(to right, rgba(255, 68, 68, 0.08), transparent);
   border-left: 2px solid #FF4444;
   padding-left: 16px;
   margin-left: -16px;
 }
 
-/* ROI Box Viewport Styling */
-div#root:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(2) > div:nth-of-type(1) {
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6); /* Darker dim for better contrast */
-  border-style: solid;
-  border-width: 2px;
+/* Range inputs.
+   Firefox and Chromium ship very different native slider designs, and the
+   ::-webkit-slider-thumb rules are ignored by Firefox, which needs
+   ::-moz-range-thumb instead. Both engines are styled explicitly so the filter
+   sliders look the same everywhere. */
+.range-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.range-input:focus-visible {
+  outline: 2px solid #FF4444;
+  outline-offset: 3px;
+  border-radius: 9999px;
+}
+
+/* Chromium, Edge, Safari */
+.range-input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-line);
+}
+.range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border: none;
+  border-radius: 9999px;
+  background: #FF4444;
+}
+
+/* Firefox */
+.range-input::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-line);
+}
+.range-input::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background: #FF4444;
+}
+.range-input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: none;
+  border-radius: 9999px;
+  background: #FF4444;
 }
 
 /* Scrollbar Styling */

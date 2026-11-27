@@ -1,8 +1,7 @@
 {
-  "name": "Pro Camera Studio",
-  "description": "A professional video recording application with real-time image property controls and full-screen visualization.",
+  "name": "StereoScope Control",
+  "description": "Capture, calibrate and measure a stereo microscope field of view: live millimetre readouts, an ROI-cropped recorder and snapshot export.",
   "requestFramePermissions": [
-    "camera",
-    "microphone"
+    "camera"
   ]
 }

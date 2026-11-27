@@ -2,6 +2,13 @@ import express from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import { fileURLToPath } from "url";
+import {
+  ensureCameraHostBinary,
+  listHardwareCameras,
+  queryOrSendExtensionUnit,
+  resetHardwareCameraControls,
+  setHardwareCameraControl,
+} from "./server/cameraBridge";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -10,25 +17,89 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // API routes
-  app.get("/api/health", (req, res) => {
-    res.json({ status: "ok", message: "Pro Camera Studio Backend is running." });
+  app.use(express.json());
+
+  // Warm up native Windows camera host binary asynchronously on startup
+  ensureCameraHostBinary().catch((err) => {
+    console.warn("[CameraBridge] Warmup skipped:", err);
   });
 
-  /**
-   * Mock Camera Management API
-   * Note: In this environment, we use Node.js/Express. 
-   * This endpoint simulates the Python backend logic requested for camera management.
-   */
-  app.post("/api/camera/zoom", express.json(), (req, res) => {
-    const { zoomLevel, deviceId } = req.body;
-    console.log(`[BACKEND] Adjusting zoom for device ${deviceId} to ${zoomLevel}x`);
-    
-    // In a real Python/Native environment, this might interface with v4l2 or similar
-    res.json({ 
-      success: true, 
-      appliedZoom: zoomLevel,
-      status: "Camera parameters updated via backend simulation" 
+  // API routes
+  app.get("/api/health", (_req, res) => {
+    res.json({ status: "ok", message: "StereoScope Control backend is running." });
+  });
+
+  // Enumerate connected USB / HDMI microscope cameras, UVC controls, modes & Extension Units
+  app.get("/api/camera/devices", async (_req, res) => {
+    const info = await listHardwareCameras();
+    res.json(info);
+  });
+
+  // Set a native UVC hardware property (IAMVideoProcAmp or IAMCameraControl)
+  app.post("/api/camera/control", async (req, res) => {
+    const { target, domain, property, value, isAuto } = req.body ?? {};
+    if (!target || !domain || !property || typeof value !== "number") {
+      res.status(400).json({ ok: false, error: "target, domain, property and numeric value are required" });
+      return;
+    }
+    const result = await setHardwareCameraControl({
+      target: String(target),
+      domain: domain === "cameracontrol" ? "cameracontrol" : "procamp",
+      property: String(property),
+      value,
+      isAuto: Boolean(isAuto),
+    });
+    res.status(result.ok ? 200 : 422).json(result);
+  });
+
+  // Reset all native UVC hardware controls on the target camera to factory defaults
+  app.post("/api/camera/reset", async (req, res) => {
+    const { target } = req.body ?? {};
+    if (!target) {
+      res.status(400).json({ ok: false, error: "target is required" });
+      return;
+    }
+    const result = await resetHardwareCameraControls(String(target));
+    res.status(result.ok ? 200 : 422).json(result);
+  });
+
+  // Read (GET_CUR) or write (SET_CUR) a UVC Extension Unit packet (e.g. RELIFE M-12 Node 4 CS=4)
+  app.post("/api/camera/xu", async (req, res) => {
+    const { devicePath, mode, guid, nodeId, cs, hexPayload } = req.body ?? {};
+    if (!devicePath || (mode !== "get" && mode !== "set") || !guid) {
+      res.status(400).json({ ok: false, error: "devicePath, mode ('get'|'set') and guid are required" });
+      return;
+    }
+    const result = await queryOrSendExtensionUnit({
+      devicePath: String(devicePath),
+      mode,
+      guid: String(guid),
+      nodeId: typeof nodeId === "number" ? nodeId : 4,
+      cs: typeof cs === "number" ? cs : 4,
+      hexPayload: typeof hexPayload === "string" ? hexPayload : undefined,
+    });
+    res.status(result.ok ? 200 : 422).json(result);
+  });
+
+  // Backward-compatible hardware zoom endpoint
+  app.post("/api/camera/zoom", async (req, res) => {
+    const { zoomLevel, devicePath, deviceId } = req.body ?? {};
+    const target = devicePath || deviceId || "";
+    if (!target || typeof zoomLevel !== "number") {
+      res.json({ success: false, appliedZoom: zoomLevel, status: "No hardware target supplied" });
+      return;
+    }
+    const result = await setHardwareCameraControl({
+      target: String(target),
+      domain: "cameracontrol",
+      property: "zoom",
+      value: zoomLevel,
+      isAuto: false,
+    });
+    res.json({
+      success: result.ok,
+      appliedZoom: result.value ?? zoomLevel,
+      status: result.ok ? "Hardware zoom updated via UVC" : (result.error ?? "Hardware zoom unavailable"),
     });
   });
 
@@ -40,10 +111,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+    const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
     });
   }
 
