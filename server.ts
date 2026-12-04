@@ -9,6 +9,7 @@ import {
   resetHardwareCameraControls,
   setHardwareCameraControl,
 } from "./server/cameraBridge";
+import { transcodeWebmToMp4 } from "./server/videoConverter";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -102,6 +103,28 @@ async function startServer() {
       status: result.ok ? "Hardware zoom updated via UVC" : (result.error ?? "Hardware zoom unavailable"),
     });
   });
+
+  // Convert WebM recording to universal H.264 MP4 when browser lacks native MP4 MediaRecorder
+  app.post(
+    "/api/convert/mp4",
+    express.raw({ type: "*/*", limit: "250mb" }),
+    async (req, res) => {
+      try {
+        const input = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body ?? "");
+        if (input.length === 0) {
+          res.status(400).json({ ok: false, error: "Empty video payload" });
+          return;
+        }
+        const fpsParam = Number(req.query.fps);
+        const mp4 = await transcodeWebmToMp4(input, Number.isFinite(fpsParam) ? fpsParam : 30);
+        res.setHeader("Content-Type", "video/mp4");
+        res.send(mp4);
+      } catch (err) {
+        console.error("[MP4 Convert] Failed:", err);
+        res.status(500).json({ ok: false, error: "MP4 conversion failed" });
+      }
+    },
+  );
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {

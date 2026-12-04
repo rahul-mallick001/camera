@@ -112,6 +112,34 @@ function registerCameraIpc() {
     if (hexPayload) args.push(String(hexPayload));
     return runCameraHost(args);
   });
+
+  ipcMain.handle('video:to-mp4', async (_event, arrayBuffer) => {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const wingetLink = path.join(localAppData, 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe');
+    const ffmpegPath = fs.existsSync(wingetLink) ? wingetLink : (require('ffmpeg-static') || 'ffmpeg');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stereoscope-mp4-'));
+    const inFile = path.join(tmpDir, 'input.webm');
+    const outFile = path.join(tmpDir, 'output.mp4');
+    try {
+      fs.writeFileSync(inFile, Buffer.from(arrayBuffer));
+      await execFileAsync(
+        ffmpegPath,
+        [
+          '-y', '-fflags', '+genpts', '-i', inFile,
+          '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+          '-c:v', 'libx264', '-profile:v', 'main', '-level', '4.0',
+          '-preset', 'fast', '-crf', '18',
+          '-pix_fmt', 'yuv420p', '-fps_mode', 'cfr', '-r', '30',
+          '-movflags', '+faststart', '-an',
+          outFile,
+        ],
+        { windowsHide: true, timeout: 120000 },
+      );
+      return fs.readFileSync(outFile);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 }
 
 function createWindow() {

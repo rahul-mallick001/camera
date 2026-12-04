@@ -150,8 +150,9 @@ export default function App() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [isRecording, setIsRecording] = useState(false);
-  const [recordedChunks, setRecordedChunks] = useState<Blob[]>([]);
-  const [recordings, setRecordings] = useState<{ url: string; timestamp: number; type: 'video' | 'image' }[]>([]);
+  const [recordings, setRecordings] = useState<
+    { url: string; timestamp: number; type: 'video' | 'image'; filename: string; mimeType: string }[]
+  >([]);
   const [isp, setIsp] = useState<IspSettings>(DEFAULT_ISP_SETTINGS);
   const [isFrozen, setIsFrozen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -175,14 +176,15 @@ export default function App() {
   const [panStart, setPanStart] = useState({ x: 0, y: 0, panX: 0, panY: 0 });
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [directoryHandle, setDirectoryHandle] = useState<any | null>(null);
-  const [autoSave, setAutoSave] = useState(false);
-  const [recordingMimeType, setRecordingMimeType] = useState('video/webm;codecs=vp9,opus');
+  const [autoSave, setAutoSave] = useState(true);
+  const [recordingMimeType, setRecordingMimeType] = useState('video/mp4');
   const [supportedFormats, setSupportedFormats] = useState<{ label: string; value: string }[]>([]);
   const [isElectron, setIsElectron] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [hasEnumerated, setHasEnumerated] = useState(false);
   const [xuStatusNote, setXuStatusNote] = useState<string | null>(null);
   const [awbFeedback, setAwbFeedback] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const freezeCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -330,12 +332,16 @@ export default function App() {
     mediaDevices?.addEventListener('devicechange', getDevices);
 
     const formats = [
-      { label: 'WebM (VP9)', value: 'video/webm;codecs=vp9,opus' },
-      { label: 'WebM (VP8)', value: 'video/webm;codecs=vp8,opus' },
-      { label: 'WebM (H.264)', value: 'video/webm;codecs=h264,opus' },
-      { label: 'MP4', value: 'video/mp4' },
+      { label: 'MP4 (H.264)', value: 'video/mp4' },
+      { label: 'WebM (VP9)', value: 'video/webm;codecs=vp9' },
+      { label: 'WebM (VP8)', value: 'video/webm;codecs=vp8' },
+      { label: 'WebM (H.264)', value: 'video/webm;codecs=h264' },
+      { label: 'WebM (Default)', value: 'video/webm' },
     ];
-    const supported = formats.filter((f) => MediaRecorder.isTypeSupported(f.value));
+    // MP4 (H.264) is always available: natively if supported, or via backend ffmpeg transcode
+    const supported = formats.filter(
+      (f) => f.value === 'video/mp4' || MediaRecorder.isTypeSupported(f.value),
+    );
     setSupportedFormats(supported);
     if (supported.length > 0 && !supported.find((f) => f.value === recordingMimeType)) {
       setRecordingMimeType(supported[0].value);
@@ -643,6 +649,49 @@ export default function App() {
   const ispToneTable = useMemo(() => buildToneTransferTable(isp.gamma, isp.antiGlare), [isp.gamma, isp.antiGlare]);
   const ispSharpnessKernel = useMemo(() => buildSharpnessKernel(isp.sharpness), [isp.sharpness]);
   const svgFilterUrl = 'url(#stereoscope-isp-filter)';
+  const needsAdvancedSvgIsp =
+    isp.gamma !== 1 ||
+    isp.antiGlare !== 0 ||
+    isp.sharpness !== 0 ||
+    isp.wbTemp !== 5500 ||
+    isp.wbTint !== 0 ||
+    isp.awbR !== 1 ||
+    isp.awbG !== 1 ||
+    isp.awbB !== 1;
+  const cssBasicFilter = `brightness(${Math.max(0, isp.brightness + isp.exposure)}%) contrast(${isp.contrast}%) saturate(${isp.saturate}%)`;
+
+  const showSaveNotice = useCallback((msg: string) => {
+    setSaveNotice(msg);
+    setTimeout(() => {
+      setSaveNotice((prev) => (prev === msg ? null : prev));
+    }, 4000);
+  }, []);
+
+  const triggerDownload = (url: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const persistCaptureBlob = async (blob: Blob, url: string, filename: string) => {
+    if (!autoSave) {
+      showSaveNotice(`Captured ${filename} (click Download in Recent Captures)`);
+      return;
+    }
+    if (directoryHandle) {
+      const ok = await saveToDirectory(blob, filename);
+      if (ok) {
+        showSaveNotice(`Saved ${filename} → ${directoryHandle.name}`);
+        return;
+      }
+    }
+    triggerDownload(url, filename);
+    showSaveNotice(`Saved ${filename} → Downloads`);
+  };
 
   // Helper to render current source frame (live video or frozen canvas) with ISP, flip & shadow into a target canvas
   const drawProcessedFrameToCanvas = (
@@ -655,7 +704,7 @@ export default function App() {
     crop?: { sx: number; sy: number; sw: number; sh: number; circle?: boolean },
   ) => {
     ctx.save();
-    ctx.filter = svgFilterUrl;
+    ctx.filter = needsAdvancedSvgIsp ? svgFilterUrl : cssBasicFilter;
 
     if (crop?.circle) {
       ctx.beginPath();
@@ -712,13 +761,20 @@ export default function App() {
     const roiW = (roi.width / 100) * actualWidth;
     const roiH = (roi.height / 100) * actualHeight;
 
-    canvas.width = roi.active ? Math.max(2, Math.round(roiW)) : actualWidth;
-    canvas.height = roi.active ? Math.max(2, Math.round(roiH)) : actualHeight;
+    const rawWidth = roi.active ? Math.round(roiW) : actualWidth;
+    const rawHeight = roi.active ? Math.round(roiH) : actualHeight;
+    // Video encoders (VP8/VP9/H.264) require even dimensions >= 2
+    canvas.width = Math.max(2, rawWidth - (rawWidth % 2));
+    canvas.height = Math.max(2, rawHeight - (rawHeight % 2));
     const ctx = canvas.getContext('2d', { alpha: false });
+
+    const recordingStream = canvas.captureStream(targetFps);
+    const canvasTrack = recordingStream.getVideoTracks()[0] as any;
+    stream.getAudioTracks().forEach((track) => recordingStream.addTrack(track));
 
     const drawFrame = () => {
       const activeSource = isFrozen && freezeCanvasRef.current ? freezeCanvasRef.current : video;
-      if (ctx && activeSource) {
+      if (ctx && activeSource && (isFrozen || video.readyState >= 2)) {
         if (roi.active) {
           drawProcessedFrameToCanvas(ctx, activeSource, actualWidth, actualHeight, canvas.width, canvas.height, {
             sx: roiX,
@@ -730,27 +786,98 @@ export default function App() {
         } else {
           drawProcessedFrameToCanvas(ctx, activeSource, actualWidth, actualHeight, canvas.width, canvas.height);
         }
-        requestRef.current = requestAnimationFrame(drawFrame);
+        canvasTrack?.requestFrame?.();
       }
+      requestRef.current = requestAnimationFrame(drawFrame);
     };
     drawFrame();
 
-    const recordingStream = canvas.captureStream(targetFps);
-    stream.getAudioTracks().forEach((track) => recordingStream.addTrack(track));
+    const wantsMp4 = recordingMimeType === 'video/mp4';
+    const nativeMp4Supported = MediaRecorder.isTypeSupported('video/mp4');
+    const needsMp4Transcode = wantsMp4 && !nativeMp4Supported;
+    const recorderTargetMime = needsMp4Transcode
+      ? (['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) =>
+          MediaRecorder.isTypeSupported(m),
+        ) ?? 'video/webm')
+      : recordingMimeType;
 
-    setRecordedChunks([]);
-    const mediaRecorder = new MediaRecorder(recordingStream, {
-      mimeType: recordingMimeType,
-    });
+    const chunks: Blob[] = [];
+    let activeMime = recorderTargetMime;
+    let mediaRecorder: MediaRecorder;
+    try {
+      mediaRecorder = new MediaRecorder(recordingStream, { mimeType: recorderTargetMime });
+    } catch {
+      mediaRecorder = new MediaRecorder(recordingStream);
+      activeMime = mediaRecorder.mimeType || 'video/webm';
+    }
+
+    mediaRecorder.onerror = (event: any) => {
+      console.error('MediaRecorder error:', event?.error || event);
+      showSaveNotice(`Recording error: ${event?.error?.message || 'encoder failed'}`);
+    };
 
     mediaRecorder.ondataavailable = (event) => {
-      if (event.data.size > 0) {
-        setRecordedChunks((prev) => [...prev, event.data]);
+      if (event.data && event.data.size > 0) {
+        chunks.push(event.data);
       }
     };
 
+    mediaRecorder.onstop = async () => {
+      if (requestRef.current) {
+        cancelAnimationFrame(requestRef.current);
+        requestRef.current = null;
+      }
+      if (chunks.length === 0) {
+        showSaveNotice('Recording stopped with 0 bytes — check camera stream');
+        return;
+      }
+
+      const rawMime = activeMime.split(';')[0] || 'video/webm';
+      let finalBlob = new Blob(chunks, { type: rawMime });
+      let finalMime = rawMime;
+      let ext = rawMime.includes('mp4') ? 'mp4' : 'webm';
+
+      if (needsMp4Transcode) {
+        setSaveNotice('Converting recording to MP4 (H.264)...');
+        try {
+          let mp4Buffer: ArrayBuffer | null = null;
+          const res = await fetch(`/api/convert/mp4?fps=${targetFps}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: finalBlob,
+          });
+          if (res.ok) {
+            mp4Buffer = await res.arrayBuffer();
+          } else if (isElectron) {
+            // @ts-ignore
+            const { ipcRenderer } = window.require('electron');
+            const out = await ipcRenderer.invoke('video:to-mp4', await finalBlob.arrayBuffer());
+            if (out) mp4Buffer = out.buffer ? out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) : out;
+          }
+
+          if (mp4Buffer && mp4Buffer.byteLength > 0) {
+            finalBlob = new Blob([mp4Buffer], { type: 'video/mp4' });
+            finalMime = 'video/mp4';
+            ext = 'mp4';
+          } else {
+            showSaveNotice('MP4 conversion unavailable — saved as WebM');
+          }
+        } catch (err) {
+          console.error('MP4 conversion failed:', err);
+          showSaveNotice('MP4 conversion failed — saved as WebM');
+        }
+      }
+
+      const url = URL.createObjectURL(finalBlob);
+      const timestamp = Date.now();
+      const filename = `recording-${timestamp}.${ext}`;
+
+      setRecordings((prev) => [{ url, timestamp, type: 'video', filename, mimeType: finalMime }, ...prev]);
+      persistCaptureBlob(finalBlob, url, filename);
+    };
+
     mediaRecorderRef.current = mediaRecorder;
-    mediaRecorder.start();
+    mediaRecorder.start(250);
     setIsRecording(true);
     setRecordingTime(0);
     timerRef.current = setInterval(() => {
@@ -760,28 +887,16 @@ export default function App() {
 
   const stopRecording = () => {
     if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
       setIsRecording(false);
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (requestRef.current) cancelAnimationFrame(requestRef.current);
+      if (mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
     }
   };
-
-  useEffect(() => {
-    if (!isRecording && recordedChunks.length > 0) {
-      const blob = new Blob(recordedChunks, { type: 'video/webm' });
-      const url = URL.createObjectURL(blob);
-      const timestamp = Date.now();
-      const filename = `recording-${timestamp}.webm`;
-
-      if (autoSave && directoryHandle) {
-        saveToDirectory(blob, filename);
-      }
-
-      setRecordings((prev) => [{ url, timestamp, type: 'video' }, ...prev]);
-      setRecordedChunks([]);
-    }
-  }, [isRecording, recordedChunks, autoSave, directoryHandle]);
 
   const takeSnapshot = () => {
     if (!videoRef.current) return;
@@ -838,10 +953,13 @@ export default function App() {
     canvas.toBlob((blob) => {
       if (blob) {
         const url = URL.createObjectURL(blob);
-        if (autoSave && directoryHandle) {
-          saveToDirectory(blob, filename);
-        }
-        setRecordings((prev) => [{ url, timestamp, type: 'image' }, ...prev]);
+        setRecordings((prev) => [
+          { url, timestamp, type: 'image', filename, mimeType: 'image/png' },
+          ...prev,
+        ]);
+        persistCaptureBlob(blob, url, filename);
+      } else {
+        showSaveNotice('Snapshot failed — camera frame not ready');
       }
     }, 'image/png');
 
@@ -1068,6 +1186,13 @@ export default function App() {
   const saveToDirectory = async (blob: Blob, fileName: string) => {
     if (!directoryHandle) return false;
     try {
+      if (typeof directoryHandle.queryPermission === 'function') {
+        const perm = await directoryHandle.queryPermission({ mode: 'readwrite' });
+        if (perm !== 'granted' && typeof directoryHandle.requestPermission === 'function') {
+          const req = await directoryHandle.requestPermission({ mode: 'readwrite' });
+          if (req !== 'granted') return false;
+        }
+      }
       const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
       const writable = await fileHandle.createWritable();
       await writable.write(blob);
@@ -1089,26 +1214,36 @@ export default function App() {
 
   const selectDirectory = async () => {
     try {
+      if (typeof (window as any).showDirectoryPicker !== 'function') {
+        showSaveNotice('Folder picker unavailable here — captures will auto-download to Downloads');
+        return;
+      }
       // @ts-ignore
-      const handle = await window.showDirectoryPicker();
+      const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
       setDirectoryHandle(handle);
+      showSaveNotice(`Save folder set: ${handle.name}`);
     } catch (err) {
       console.error('Directory selection failed:', err);
     }
   };
 
-  const exportRecording = async (rec: any) => {
+  const exportRecording = async (rec: { url: string; timestamp: number; type: 'video' | 'image'; filename: string; mimeType: string }) => {
     try {
       const response = await fetch(rec.url);
       const blob = await response.blob();
 
       const isVideo = rec.type === 'video';
-      const extension = isVideo ? (recordingMimeType.includes('mp4') ? 'mp4' : 'webm') : 'png';
-      const mimeType = isVideo ? (recordingMimeType.includes('mp4') ? 'video/mp4' : 'video/webm') : 'image/png';
+      const extension = isVideo ? (rec.mimeType.includes('mp4') ? 'mp4' : 'webm') : 'png';
+      const mimeType = rec.mimeType || (isVideo ? 'video/webm' : 'image/png');
+
+      if (typeof (window as any).showSaveFilePicker !== 'function') {
+        triggerDownload(rec.url, rec.filename);
+        return;
+      }
 
       // @ts-ignore
       const handle = await window.showSaveFilePicker({
-        suggestedName: isVideo ? `recording-${rec.timestamp}.${extension}` : `snapshot-${rec.timestamp}.${extension}`,
+        suggestedName: rec.filename,
         types: [
           {
             description: isVideo ? 'Video File' : 'Image File',
@@ -1120,6 +1255,7 @@ export default function App() {
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
+      showSaveNotice(`Exported ${rec.filename}`);
     } catch (err) {
       console.error('Export failed:', err);
     }
@@ -1939,17 +2075,18 @@ export default function App() {
                           {new Date(rec.timestamp).toLocaleDateString()}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
                         {directoryHandle && (
                           <button
                             onClick={async () => {
                               const response = await fetch(rec.url);
                               const blob = await response.blob();
-                              const filename =
-                                rec.type === 'video'
-                                  ? `recording-${rec.timestamp}.webm`
-                                  : `snapshot-${rec.timestamp}.png`;
-                              await saveToDirectory(blob, filename);
+                              const ok = await saveToDirectory(blob, rec.filename);
+                              showSaveNotice(
+                                ok
+                                  ? `Saved ${rec.filename} → ${directoryHandle.name}`
+                                  : `Failed to write ${rec.filename}`,
+                              );
                             }}
                             className="p-1.5 text-ink-muted hover:text-[#FF4444] transition-colors"
                             title="Save to folder"
@@ -1966,18 +2103,19 @@ export default function App() {
                         </button>
                         <a
                           href={rec.url}
-                          download={
-                            rec.type === 'video'
-                              ? `recording-${rec.timestamp}.webm`
-                              : `snapshot-${rec.timestamp}.png`
-                          }
+                          download={rec.filename}
                           className="p-1.5 text-ink-muted hover:text-[#FF4444] transition-colors"
+                          title="Download"
                         >
                           <Download size={12} />
                         </a>
                         <button
-                          onClick={() => setRecordings((prev) => prev.filter((_, idx) => idx !== i))}
+                          onClick={() => {
+                            URL.revokeObjectURL(rec.url);
+                            setRecordings((prev) => prev.filter((_, idx) => idx !== i));
+                          }}
                           className="p-1.5 text-ink-muted hover:text-[#FF4444] transition-colors"
+                          title="Delete"
                         >
                           <Trash2 size={12} />
                         </button>
@@ -2039,6 +2177,12 @@ export default function App() {
               <Activity size={10} className="text-[#FF4444]" />
               <span>{fps} FPS</span>
             </div>
+
+            {saveNotice && (
+              <div className="bg-ink text-white px-3 py-1.5 rounded-full text-[10px] font-bold tracking-wider pointer-events-auto shadow-sm">
+                {saveNotice}
+              </div>
+            )}
 
             {isp.zoom > 1 && (
               <div className="bg-white/85 backdrop-blur-md px-3 py-1.5 rounded-full border border-line text-ink text-[10px] font-bold tracking-widest pointer-events-auto shadow-sm">
