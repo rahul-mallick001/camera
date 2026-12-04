@@ -47,27 +47,60 @@ All ISP adjustments apply live in the viewport and are baked directly into captu
 
 ---
 
-## Quick Start (One-Click Windows)
+## Installation
 
-| Step | Action | What It Does |
-| :---: | :--- | :--- |
-| **1** | Double-click [`install.bat`](install.bat) | Verifies/installs Node.js LTS & FFmpeg (`winget`), installs `npm` packages, and builds `dist/`. |
-| **2** | Double-click [`launch.bat`](launch.bat) | Starts the local server on port `3000` and opens `http://localhost:3000` in your browser. |
+### Prerequisites
+- **Windows 10 / 11** *(for the native DirectShow / Kernel Streaming camera bridge)*
+- **Node.js 18+** & **npm** *(installed automatically by `install.bat` via `winget` if missing)*
+- **FFmpeg** *(installed automatically by `install.bat` via `winget` for H.264 MP4 export)*
+- **Chromium-based browser** *(Chrome, Edge, Brave)* or **Electron** for camera access
+
+### Option A: One-Click Installation (Recommended)
+
+1. **Clone or download the repository**:
+   ```bash
+   git clone https://github.com/rahul-mallick001/camera.git
+   cd camera
+   ```
+2. **Run the installer**:
+   Double-click [`install.bat`](install.bat) in the project root. This automatically:
+   - Checks for **Node.js LTS** (and installs it via `winget` if absent)
+   - Installs all `npm` dependencies (`npm install`)
+   - Checks for **FFmpeg** (`Gyan.FFmpeg.Essentials`) for H.264 `.mp4` conversion
+   - Builds the production bundle (`npm run build`)
+3. **Launch the application**:
+   Double-click [`launch.bat`](launch.bat). It starts the local server on `http://localhost:3000` and opens the app in your default browser.
+
+### Option B: Manual Installation
+
+1. **Clone the repository**:
+   ```bash
+   git clone https://github.com/rahul-mallick001/camera.git
+   cd camera
+   ```
+2. **Install Node dependencies**:
+   ```bash
+   npm install
+   ```
+3. **Install FFmpeg (for H.264 MP4 export on Windows)**:
+   ```powershell
+   winget install --id Gyan.FFmpeg.Essentials --accept-source-agreements --accept-package-agreements
+   ```
+4. **Build & Run**:
+   ```bash
+   # Web application (http://localhost:3000)
+   npm run dev
+
+   # Or standalone Electron desktop app
+   npm run electron:dev
+   ```
+
+> [!NOTE]
+> Browsers restrict `getUserMedia` camera access to secure contexts (`http://localhost` or `https://`). Always open the web UI via `http://localhost:3000`.
 
 ---
 
-## Manual CLI & Verification
-
-```bash
-# Install dependencies
-npm install
-
-# Run web app (http://localhost:3000)
-npm run dev
-
-# Run standalone Electron desktop app
-npm run electron:dev
-```
+## Verification & Build Scripts
 
 | Command | Description |
 | :--- | :--- |
